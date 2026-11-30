@@ -1,162 +1,128 @@
-
-from rest_framework.decorators import api_view
+from rest_framework import generics, status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ValidationError
+from rest_framework.filters import OrderingFilter
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework import status
-from django.utils import timezone
+from rest_framework.views import APIView
+
+from accounts.models import User
+from .models import Leave
+from .permissions import IsManagerOrAdmin, LeaveObjectPermission, is_admin, is_manager
+from .serializers import LeaveSerializer
 
 
-# Temporary storage
-leave_records = []
-next_leave_id = 1
+class LeavePagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
 
 
-# POST /api/leaves/
-@api_view(['POST'])
-def create_leave(request):
-    global next_leave_id
+class LeaveListCreateView(generics.ListCreateAPIView):
+    """
+    GET /api/leaves/  - List leaves (Employees see only their own; Managers/Admins see all)
+    POST /api/leaves/ - Create a new leave request for the authenticated user
+    """
+    serializer_class = LeaveSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = LeavePagination
+    filter_backends = [OrderingFilter]
+    ordering_fields = ['created_at', 'start_date', 'end_date', 'status', 'leave_type', 'id']
+    ordering = ['-created_at']
 
-    required_fields = [
-        'employee',
-        'leave_type',
-        'start_date',
-        'end_date',
-        'reason'
-    ]
+    def get_queryset(self):
+        queryset = Leave.objects.select_related('employee', 'approved_by').all()
+        user = self.request.user
 
-    missing_fields = [
-        field for field in required_fields
-        if not request.data.get(field)
-    ]
+        if not (is_admin(user) or is_manager(user)):
+            queryset = queryset.filter(employee=user)
 
-    if missing_fields:
-        return Response({
-            "success": False,
-            "errors": missing_fields
-        }, status=status.HTTP_400_BAD_REQUEST)
+        status_param = self.request.query_params.get('status')
+        if status_param:
+            queryset = queryset.filter(status=status_param.strip().upper())
 
-    leave = {
-        "id": next_leave_id,
-        "employee": request.data['employee'],
-        "leave_type": request.data['leave_type'],
-        "start_date": request.data['start_date'],
-        "end_date": request.data['end_date'],
-        "reason": request.data['reason'],
-        "status": "PENDING",
-        "approved_by": None,
-        "created_at": timezone.now().isoformat()
-    }
+        leave_type_param = self.request.query_params.get('leave_type')
+        if leave_type_param:
+            queryset = queryset.filter(leave_type=leave_type_param.strip().upper())
 
-    leave_records.append(leave)
-    next_leave_id += 1
+        employee_param = self.request.query_params.get('employee')
+        if employee_param:
+            try:
+                employee_id = int(employee_param)
+            except ValueError:
+                raise ValidationError({'employee': 'employee filter must be a valid integer ID.'})
+            queryset = queryset.filter(employee_id=employee_id)
 
-    return Response({
-        "success": True,
-        "message": "Leave created successfully",
-        "data": leave
-    }, status=status.HTTP_201_CREATED)
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(employee=self.request.user)
 
 
-# GET /api/leaves/
-@api_view(['GET'])
-def get_leaves(request):
-    return Response({
-        "success": True,
-        "count": len(leave_records),
-        "data": leave_records
-    })
-
-
-# GET /api/leaves/{id}/
-@api_view(['GET'])
-def get_leave_by_id(request, leave_id):
-    leave = next(
-        (item for item in leave_records if item['id'] == leave_id),
-        None
-    )
-
-    if leave is None:
-        return Response({
-            "success": False,
-            "message": "Leave not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    return Response({
-        "success": True,
-        "data": leave
-    })
-
-
-# DELETE /api/leaves/{id}/
-@api_view(['DELETE'])
-def delete_leave(request, leave_id):
-    leave = next(
-        (item for item in leave_records if item['id'] == leave_id),
-        None
-    )
-
-    if leave is None:
-        return Response({
-            "success": False,
-            "message": "Leave not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    leave_records.remove(leave)
-
-    return Response({
-        "success": True,
-        "message": "Leave deleted successfully"
-    }, status=status.HTTP_200_OK)
+class LeaveDetailView(generics.RetrieveDestroyAPIView):
+    """
+    GET /api/leaves/{id}/    - Retrieve a leave request
+    DELETE /api/leaves/{id}/ - Delete a leave request (Employees/Managers: own PENDING only; Admin: any)
+    """
+    queryset = Leave.objects.select_related('employee', 'approved_by').all()
+    serializer_class = LeaveSerializer
+    permission_classes = [IsAuthenticated, LeaveObjectPermission]
+    lookup_url_kwarg = 'leave_id'
 
 
 # GET /api/leaves/pending/
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, IsManagerOrAdmin])
 def get_pending_leaves(request):
-    pending = [
-        leave for leave in leave_records
-        if leave['status'] == 'PENDING'
-    ]
+    queryset = Leave.objects.select_related('employee', 'approved_by').filter(
+        status=Leave.Status.PENDING
+    ).order_by('-created_at')
 
+    if not is_admin(request.user):
+        queryset = queryset.filter(employee__role=User.Role.EMPLOYEE)
+
+    serializer = LeaveSerializer(queryset, many=True)
     return Response({
-        "success": True,
-        "count": len(pending),
-        "data": pending
+        'success': True,
+        'count': queryset.count(),
+        'data': serializer.data,
     })
 
 
-# PATCH /api/leaves/{id}/approve/
-@api_view(['PATCH'])
-def approve_leave(request, leave_id):
-    return update_leave_status(leave_id, 'APPROVED')
+class LeaveStatusUpdateView(APIView):
+    """
+    PATCH /api/leaves/{id}/approve/ or /reject/
+    Only Managers (for others' leaves) and Admins can approve/reject PENDING leaves.
+    Once APPROVED or REJECTED, a leave cannot be modified again.
+    """
+    permission_classes = [IsAuthenticated, IsManagerOrAdmin]
+    target_status = None
 
+    def patch(self, request, leave_id):
+        try:
+            leave = Leave.objects.select_related('employee', 'approved_by').get(id=leave_id)
+        except Leave.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Leave not found',
+            }, status=status.HTTP_404_NOT_FOUND)
 
-# PATCH /api/leaves/{id}/reject/
-@api_view(['PATCH'])
-def reject_leave(request, leave_id):
-    return update_leave_status(leave_id, 'REJECTED')
+        self.check_object_permissions(request, leave)
 
+        if leave.status != Leave.Status.PENDING:
+            return Response({
+                'success': False,
+                'message': 'An APPROVED or REJECTED leave cannot be modified again.',
+            }, status=status.HTTP_400_BAD_REQUEST)
 
-def update_leave_status(leave_id, new_status):
-    leave = next(
-        (item for item in leave_records if item['id'] == leave_id),
-        None
-    )
+        leave.status = self.target_status
+        leave.approved_by = request.user
+        leave.save(update_fields=['status', 'approved_by'])
 
-    if leave is None:
+        serializer = LeaveSerializer(leave)
         return Response({
-            "success": False,
-            "message": "Leave not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    if leave['status'] != 'PENDING':
-        return Response({
-            "success": False,
-            "message": "Leave is already processed"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    leave['status'] = new_status
-
-    return Response({
-        "success": True,
-        "message": f"Leave {new_status.lower()} successfully",
-        "data": leave
-    })
+            'success': True,
+            'message': f'Leave {self.target_status.lower()} successfully',
+            'data': serializer.data,
+        }, status=status.HTTP_200_OK)

@@ -7,10 +7,8 @@ from django.contrib.auth.models import (
 )
 
 
-# Custom User Manager
 class UserManager(BaseUserManager):
 
-    # Create Employee, Manager or application Admin
     def create_user(self, email, name, password=None, **extra_fields):
 
         if not email:
@@ -32,7 +30,6 @@ class UserManager(BaseUserManager):
 
         return user
 
-    # Create Django Superuser
     def create_superuser(self, email, name, password=None, **extra_fields):
 
         extra_fields.setdefault('role', 'ADMIN')
@@ -54,7 +51,6 @@ class UserManager(BaseUserManager):
         )
 
 
-# Custom User Model
 class User(AbstractBaseUser, PermissionsMixin):
 
     class Role(models.TextChoices):
@@ -68,6 +64,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     email = models.EmailField(unique=True)
 
+    password = models.CharField(max_length=128)
+
     role = models.CharField(
         max_length=20,
         choices=Role.choices,
@@ -78,7 +76,20 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     is_staff = models.BooleanField(default=False)
 
-    date_joined = models.DateTimeField(auto_now_add=True)
+    access_token = models.TextField(
+        null=True,
+        blank=True
+    )
+
+    refresh_token = models.TextField(
+        null=True,
+        blank=True
+    )
+
+    token_expiry = models.DateTimeField(
+        null=True,
+        blank=True
+    )
 
     objects = UserManager()
 

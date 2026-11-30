@@ -4,6 +4,7 @@ from .models import User
 
 
 class UserSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, required=True, min_length=6)
 
     class Meta:
         model = User
@@ -12,18 +13,23 @@ class UserSerializer(serializers.ModelSerializer):
             'id',
             'name',
             'email',
+            'password',
             'role'
         ]
 
         read_only_fields = ['id']
 
+    def create(self, validated_data):
+        return User.objects.create_user(**validated_data)
+
     def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
+        email = value.strip().lower()
+        if User.objects.filter(email=email).exists():
             raise serializers.ValidationError(
                 "A user with this email already exists."
             )
 
-        return value.lower()
+        return email
 
     def validate_name(self, value):
         if not value.strip():

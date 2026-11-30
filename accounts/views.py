@@ -27,8 +27,20 @@ def create_user(request):
     )
 
 
-# Get All Users
+# Get All Users (Admin only)
 def get_users(request):
+
+    if not request.user or not request.user.is_authenticated:
+        return Response(
+            {"detail": "Authentication credentials were not provided."},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    if not (request.user.is_superuser or request.user.is_staff or request.user.role == User.Role.ADMIN):
+        return Response(
+            {"detail": "Only admins can view all users."},
+            status=status.HTTP_403_FORBIDDEN
+        )
 
     users = User.objects.all()
 
@@ -40,9 +52,22 @@ def get_users(request):
     )
 
 
-# Get User By ID
+# Get User By ID (Admin or own profile)
 @api_view(['GET'])
 def get_user_by_id(request, user_id):
+
+    if not request.user or not request.user.is_authenticated:
+        return Response(
+            {"detail": "Authentication credentials were not provided."},
+            status=status.HTTP_401_UNAUTHORIZED
+        )
+
+    is_admin = request.user.is_superuser or request.user.is_staff or request.user.role == User.Role.ADMIN
+    if not is_admin and request.user.id != user_id:
+        return Response(
+            {"detail": "You do not have permission to view this user."},
+            status=status.HTTP_403_FORBIDDEN
+        )
 
     try:
         user = User.objects.get(id=user_id)

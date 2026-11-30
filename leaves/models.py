@@ -8,7 +8,7 @@ class Leave(models.Model):
     class LeaveType(models.TextChoices):
         CASUAL = 'CASUAL', 'Casual Leave'
         SICK = 'SICK', 'Sick Leave'
-        EARNED = 'EARNED', 'Earned / Privilege Leave'
+        PAID = 'PAID', 'Paid Leave'
 
     class Status(models.TextChoices):
         PENDING = 'PENDING', 'Pending'

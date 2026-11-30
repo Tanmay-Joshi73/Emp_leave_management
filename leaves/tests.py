@@ -159,6 +159,16 @@ class LeaveAPITests(APITestCase):
         self.assertEqual(resp.data['results'][0]['id'], l1.id)
         self.assertEqual(resp.data['results'][1]['id'], l2.id)
 
+        # ?ordering=-created_at and ?search=
+        resp = self.client.get(f'{list_url}?ordering=-created_at')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data['results'][0]['id'], l3.id)
+
+        resp = self.client.get(f'{list_url}?search=Casual')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data['count'], 1)
+        self.assertEqual(resp.data['results'][0]['id'], l2.id)
+
         # Employee cannot view or delete another employee's leave
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.emp_token}')
         other_detail = reverse('leave-detail', kwargs={'leave_id': l3.id})
@@ -190,7 +200,7 @@ class LeaveAPITests(APITestCase):
         )
         other_pending = Leave.objects.create(
             employee=self.other_employee,
-            leave_type=Leave.LeaveType.EARNED,
+            leave_type=Leave.LeaveType.PAID,
             start_date=self.today + timedelta(days=10),
             end_date=self.today + timedelta(days=11),
             reason='Vacation',
@@ -245,6 +255,7 @@ class LeaveAPITests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data['data']['status'], Leave.Status.APPROVED)
         self.assertEqual(resp.data['data']['approved_by'], self.manager.id)
+        self.assertEqual(resp.data['data']['approved_by_name'], self.manager.name)
 
         # Once APPROVED, leave cannot be modified again (even by Manager or Admin)
         emp_reject_url = reverse('reject-leave', kwargs={'leave_id': emp_pending.id})

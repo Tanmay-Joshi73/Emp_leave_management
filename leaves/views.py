@@ -1,7 +1,8 @@
+from django.db import transaction
 from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
-from rest_framework.filters import OrderingFilter
+from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -27,7 +28,8 @@ class LeaveListCreateView(generics.ListCreateAPIView):
     serializer_class = LeaveSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = LeavePagination
-    filter_backends = [OrderingFilter]
+    filter_backends = [SearchFilter, OrderingFilter]
+    search_fields = ['reason', 'employee__name', 'employee__email', 'leave_type', 'status']
     ordering_fields = ['created_at', 'start_date', 'end_date', 'status', 'leave_type', 'id']
     ordering = ['-created_at']
 
@@ -100,25 +102,30 @@ class LeaveStatusUpdateView(APIView):
     target_status = None
 
     def patch(self, request, leave_id):
-        try:
-            leave = Leave.objects.select_related('employee', 'approved_by').get(id=leave_id)
-        except Leave.DoesNotExist:
-            return Response({
-                'success': False,
-                'message': 'Leave not found',
-            }, status=status.HTTP_404_NOT_FOUND)
+        with transaction.atomic():
+            try:
+                leave = (
+                    Leave.objects.select_for_update()
+                    .select_related('employee', 'approved_by')
+                    .get(id=leave_id)
+                )
+            except Leave.DoesNotExist:
+                return Response({
+                    'success': False,
+                    'message': 'Leave not found',
+                }, status=status.HTTP_404_NOT_FOUND)
 
-        self.check_object_permissions(request, leave)
+            self.check_object_permissions(request, leave)
 
-        if leave.status != Leave.Status.PENDING:
-            return Response({
-                'success': False,
-                'message': 'An APPROVED or REJECTED leave cannot be modified again.',
-            }, status=status.HTTP_400_BAD_REQUEST)
+            if leave.status != Leave.Status.PENDING:
+                return Response({
+                    'success': False,
+                    'message': 'An APPROVED or REJECTED leave cannot be modified again.',
+                }, status=status.HTTP_400_BAD_REQUEST)
 
-        leave.status = self.target_status
-        leave.approved_by = request.user
-        leave.save(update_fields=['status', 'approved_by'])
+            leave.status = self.target_status
+            leave.approved_by = request.user
+            leave.save(update_fields=['status', 'approved_by'])
 
         serializer = LeaveSerializer(leave)
         return Response({

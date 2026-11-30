@@ -101,6 +101,22 @@ class AuthJWTTests(APITestCase):
         )
         self.assertEqual(after_logout_refresh.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_register_endpoint_creates_user_and_returns_tokens(self):
+        resp = self.client.post(
+            reverse('register'),
+            self.user_payload,
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertIn('access', resp.data['tokens'])
+        self.assertIn('refresh', resp.data['tokens'])
+        self.assertEqual(resp.data['user']['email'], 'jane.doe@example.com')
+        self.assertNotIn('password', resp.data['user'])
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.data['tokens']['access']}")
+        me_resp = self.client.get(reverse('current_user'))
+        self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
+
     def test_get_users_is_admin_only(self):
         from .auth_views import generate_tokens
 

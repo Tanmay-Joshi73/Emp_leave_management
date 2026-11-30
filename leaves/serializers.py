@@ -7,6 +7,7 @@ from .models import Leave
 class LeaveSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.name', read_only=True)
     employee_email = serializers.EmailField(source='employee.email', read_only=True)
+    approved_by_name = serializers.CharField(source='approved_by.name', read_only=True, default=None)
     total_days = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -22,6 +23,7 @@ class LeaveSerializer(serializers.ModelSerializer):
             'reason',
             'status',
             'approved_by',
+            'approved_by_name',
             'total_days',
             'created_at',
         ]

@@ -50,6 +50,33 @@ def generate_tokens(user):
     }
 
 
+# Register API
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def register_user(request):
+
+    serializer = UserSerializer(data=request.data)
+
+    if serializer.is_valid():
+        user = serializer.save()
+        tokens = generate_tokens(user)
+
+        return Response(
+            {
+                "message": "Registration successful",
+                "user": serializer.data,
+                "tokens": tokens
+            },
+            status=status.HTTP_201_CREATED
+        )
+
+    return Response(
+        serializer.errors,
+        status=status.HTTP_400_BAD_REQUEST
+    )
+
+
 # Login API
 @api_view(['POST'])
 @authentication_classes([])
